@@ -125,7 +125,18 @@ def get_or_create_chart(slice_name: str, datasource_id: int, viz_type: str, para
 
     if results:
         chart_id = results[0]["id"]
-        r = session.put(f"{BASE}/api/v1/chart/{chart_id}", json={"params": json.dumps(params)})
+        # Update viz_type/datasource too, not just params - otherwise a
+        # chart whose viz_type changed between script revisions keeps
+        # rendering with its old engine reading params meant for the new one.
+        r = session.put(
+            f"{BASE}/api/v1/chart/{chart_id}",
+            json={
+                "params": json.dumps(params),
+                "viz_type": viz_type,
+                "datasource_id": datasource_id,
+                "datasource_type": "table",
+            },
+        )
         r.raise_for_status()
         return chart_id
 
