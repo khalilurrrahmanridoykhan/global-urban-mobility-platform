@@ -12,7 +12,7 @@ resource limits once Phase 1-5 are solid.
 | 4 | Spark: Bronze -> Silver cleaning & transformation | Done |
 | 5 | dbt + Postgres: Silver -> Gold analytics models, tests, docs | Done |
 | 6 | Kafka + Spark Structured Streaming: historical trip replay demo | Next (needs more RAM or a VPS) |
-| 7 | Apache Superset dashboards on Gold layer | Planned |
+| 7 | Apache Superset dashboards on Gold layer | Done |
 | 8 | Docker Compose hardening, GitHub Actions CI/CD, monitoring, docs | Planned |
 
 Iceberg and ClickHouse (originally Phase 5/7 in the full plan) are deferred until
@@ -58,3 +58,7 @@ this - prefer the containerized path on this machine.
   Postgres backend rather than CeleryExecutor + Redis, to save RAM.
 - Spark (Phase 4) should run in local/single-node mode (`local[*]` master), not a
   standalone cluster.
+- Superset (Phase 7) adds another ~2 GB (`mem_limit`) on top of the always-on
+  Postgres + LocalStack + Airflow trio (~5 GB). If RAM gets tight, stop Airflow
+  (`docker compose stop airflow`) while using the dashboard, same as the Spark
+  note above.

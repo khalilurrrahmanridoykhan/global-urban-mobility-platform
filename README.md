@@ -140,6 +140,34 @@ docker compose --profile batch run --rm dbt run
 docker compose --profile batch run --rm dbt test
 ```
 
+## Phase 7 — Superset dashboards on the Gold layer (done)
+
+Apache Superset runs as its own container (metadata in its own `superset`
+Postgres database, same pattern as Airflow's). It connects to the `gold`
+schema the same way `warehouse`/`dbt` do — over the Compose network via the
+`postgres` service name — and ships with a provisioning script that builds
+the whole demo dashboard from scratch through the REST API (no manual
+click-through needed, though the UI works too):
+
+- **Daily Taxi Revenue** — line chart, daily revenue across January 2024.
+- **Taxi Demand by Hour of Day** — bar chart, total trips per pickup hour.
+- **Daily Trips vs Max Temperature** — line chart, trip volume against NOAA
+  daily max temperature, to eyeball weather's effect on ridership.
+- **Top 311 Complaint Types** and **311 Requests by Borough** — bar/pie
+  charts off the 311 Gold mart.
+
+```bash
+docker compose up -d superset           # starts on http://localhost:8088 (admin/admin)
+docker compose build superset           # first time only (adds psycopg2 to the base image)
+source .venv/bin/activate && python3 superset/build_dashboard.py   # (re)builds the dashboard
+```
+
+The script is idempotent — re-running it finds the existing database,
+datasets, charts and dashboard by name and updates them in place instead of
+duplicating them. Like `warehouse`/`dbt`, Superset talks to Postgres over
+the Compose network, not the host-mapped port, for the same Colima
+SCRAM-bug reason.
+
 ### Project layout
 
 ```
@@ -151,6 +179,7 @@ run_silver_upload.py  Pushes Spark's local Silver output to the S3 lake
 warehouse/        Phase 5 — Silver -> Postgres `raw` schema loader
 run_warehouse_load.py  Entrypoint for the warehouse loader
 dbt/              Phase 5 — Postgres `raw` -> `staging` -> `gold` analytics models
-docker-compose.yml  Postgres + LocalStack (S3) + Airflow + Spark + warehouse + dbt (on-demand)
+superset/         Phase 7 — Superset config + dashboard provisioning script
+docker-compose.yml  Postgres + LocalStack (S3) + Airflow + Spark + warehouse + dbt + Superset
 docs/ROADMAP.md   Full phased plan
 ```

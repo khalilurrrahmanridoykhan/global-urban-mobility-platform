@@ -163,6 +163,37 @@ services:
         condition: service_healthy
     profiles: ["batch"]
 
+  # Phase 7: Superset dashboards on the Gold layer. Metadata lives in its own
+  # `superset` Postgres database (same container, same pattern as Airflow's
+  # separate `airflow` database). Uses the pinned minor version 4.1.1, not
+  # `latest`, so an upstream release doesn't silently change behaviour here.
+  superset:
+    build:
+      context: .
+      dockerfile: superset/Dockerfile
+    container_name: gump-superset
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-gump}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gump}
+      SUPERSET_ADMIN_USER: ${SUPERSET_ADMIN_USER:-admin}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin}
+      SUPERSET_ADMIN_EMAIL: ${SUPERSET_ADMIN_EMAIL:-admin@example.com}
+    volumes:
+      - ./superset/superset_config.py:/app/pythonpath/superset_config.py
+      - ./superset/entrypoint.sh:/app/entrypoint.sh
+      - superset_home:/app/superset_home
+    ports:
+      - "8088:8088"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["bash", "/app/entrypoint.sh"]
+    mem_limit: 2g
+
 volumes:
   postgres_data:
   localstack_data:
+  superset_home:
