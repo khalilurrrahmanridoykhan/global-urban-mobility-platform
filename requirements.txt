@@ -1,3 +1,7 @@
 requests==2.32.3
 python-dotenv==1.0.1
 boto3==1.35.36
+pyarrow==27.0.0
+pandas==3.1.2
+psycopg2-binary==2.9.13
+SQLAlchemy==2.1.10

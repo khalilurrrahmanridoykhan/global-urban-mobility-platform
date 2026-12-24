@@ -10,8 +10,8 @@ resource limits once Phase 1-5 are solid.
 | 2 | MinIO S3-compatible data lake, Bronze layer | Done |
 | 3 | Airflow DAGs: scheduled/idempotent ingestion with retries | Done |
 | 4 | Spark: Bronze -> Silver cleaning & transformation | Done |
-| 5 | dbt + Postgres: Silver -> Gold analytics models, tests, docs | Next |
-| 6 | Kafka + Spark Structured Streaming: historical trip replay demo | Later (needs more RAM or a VPS) |
+| 5 | dbt + Postgres: Silver -> Gold analytics models, tests, docs | Done |
+| 6 | Kafka + Spark Structured Streaming: historical trip replay demo | Next (needs more RAM or a VPS) |
 | 7 | Apache Superset dashboards on Gold layer | Planned |
 | 8 | Docker Compose hardening, GitHub Actions CI/CD, monitoring, docs | Planned |
 
@@ -32,6 +32,21 @@ recreating the Postgres/LocalStack named volumes (Compose derives their names fr
 the folder name) - bronze/silver data on local disk was untouched by the move, so
 re-populating the lake was just `python run_ingestion.py && python run_silver_upload.py`,
 not a redo of any download or Spark transformation.
+
+## Known limitation: Colima host-port-forwarding bug (Postgres)
+
+On this machine, connecting to the Postgres container from the Mac host via
+its mapped port (`localhost:5433`) intermittently fails SCRAM authentication
+("password authentication failed") even with correct credentials, while the
+identical connection succeeds from *inside* the Colima VM
+(`colima ssh -- docker run --network host ... psql ...`). This points to a bug
+in Colima's `vz` driver host->VM TCP forwarding corrupting the SCRAM
+handshake for host-originated connections specifically; `colima restart` did
+not fix it. Workaround used throughout Phase 5: any tool that talks to
+Postgres (`warehouse`, `dbt`) runs as a container on the same Docker Compose
+network and connects via the service name (`postgres:5432`) instead of the
+host-mapped port. Host-side `psql`/`dbt` clients outside Docker may still hit
+this - prefer the containerized path on this machine.
 
 ## Resource notes
 

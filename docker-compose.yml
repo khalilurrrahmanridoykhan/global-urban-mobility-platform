@@ -7,7 +7,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gump}
       POSTGRES_DB: ${POSTGRES_DB:-gump}
     ports:
-      - "5432:5432"
+      # Host-side 5433, not 5432: this machine already runs a native
+      # Homebrew Postgres@14 bound to 127.0.0.1:5432 for other projects -
+      # remapping avoids silently colliding with it. Containers still reach
+      # this one at hostname `postgres`, port 5432 (container-internal only).
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -98,6 +102,66 @@ services:
       PYTHONPATH: /opt/project/spark
     profiles: ["batch"]
     mem_limit: 3g
+
+  # Phase 5: Postgres/dbt tooling. Connects to `postgres`/`localstack` by
+  # their service names over the Compose network - NOT via the host-mapped
+  # ports. On this machine, Colima's host->VM port forward corrupts the
+  # Postgres SCRAM auth handshake for Mac-side clients (verified: works fine
+  # from inside the Colima VM, fails only when the client is on the actual
+  # host) - so Postgres/dbt tooling runs in containers on the same network
+  # instead of fighting that forwarding bug.
+  warehouse:
+    build:
+      context: .
+      dockerfile: warehouse/Dockerfile
+    container_name: gump-warehouse
+    working_dir: /opt/project
+    volumes:
+      - .:/opt/project
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-gump}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gump}
+      POSTGRES_DB: ${POSTGRES_DB:-gump}
+      RAW_DATA_DIR: /opt/project/data/bronze
+      SILVER_DATA_DIR: /opt/project/data/silver
+      S3_ENDPOINT: http://localstack:4566
+      S3_ACCESS_KEY: test
+      S3_SECRET_KEY: test
+      S3_REGION: us-east-1
+      BRONZE_BUCKET: ${BRONZE_BUCKET:-bronze}
+      SILVER_BUCKET: ${SILVER_BUCKET:-silver}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+    profiles: ["batch"]
+
+  # Phase 5: dbt. Same reasoning as `warehouse` above - talks to Postgres via
+  # the `postgres` service name on the Compose network, not the host port.
+  # Usage:
+  #   docker compose --profile batch run --rm dbt run
+  #   docker compose --profile batch run --rm dbt test
+  dbt:
+    build:
+      context: .
+      dockerfile: dbt/Dockerfile
+    container_name: gump-dbt
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-gump}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gump}
+      POSTGRES_DB: ${POSTGRES_DB:-gump}
+      DBT_PROFILES_DIR: /opt/project/dbt
+    volumes:
+      - .:/opt/project
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["batch"]
 
 volumes:
   postgres_data:

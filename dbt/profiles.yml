@@ -1,0 +1,12 @@
+gump_analytics:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('PG_HOST', 'postgres') }}"
+      port: "{{ env_var('PG_PORT', '5432') | as_number }}"
+      user: "{{ env_var('POSTGRES_USER', 'gump') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD', 'gump') }}"
+      dbname: "{{ env_var('POSTGRES_DB', 'gump') }}"
+      schema: public
+      threads: 2

@@ -5,3 +5,7 @@ data/
 .env
 .DS_Store
 java_opts.txt
+dbt/gump_analytics/target/
+dbt/gump_analytics/logs/
+dbt/gump_analytics/dbt_packages/
+dbt/.user.yml

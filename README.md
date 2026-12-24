@@ -114,6 +114,32 @@ container and isn't needed between batch runs. Stop Airflow first
 (`docker compose stop airflow`) before a Spark run on this machine if RAM gets
 tight - see `docs/ROADMAP.md`.
 
+## Phase 5 — Postgres warehouse & dbt Gold layer (done)
+
+A `warehouse` job loads each Silver Parquet dataset into Postgres's `raw`
+schema (the EL in ELT); dbt then builds a `staging` layer (typed/renamed
+views on `raw`) and a `gold` layer of analytics tables on top:
+
+- `dim_taxi_zones` — zone/borough dimension.
+- `fct_hourly_taxi_demand` — trip counts/fares by pickup date, hour, borough, zone.
+- `fct_daily_taxi_revenue` — daily trip count, revenue, avg fare/tip/distance/duration.
+- `fct_weather_impact` — daily taxi demand joined to NOAA weather (tmax/tmin/precip/snow).
+- `fct_311_borough_trends` — daily 311 request counts and avg resolution time by borough/complaint type.
+
+16 dbt schema tests (`not_null`/`unique`) cover both layers. Both `warehouse`
+and `dbt` run as on-demand containers on the Compose network (service names
+`postgres`/`localstack`, not host-mapped ports) — on this machine, Colima's
+host->VM port forwarding corrupts the Postgres SCRAM auth handshake for
+Mac-side (non-containerized) clients, so any tool that needs Postgres runs
+inside the Compose network instead.
+
+```bash
+docker compose --profile batch build warehouse dbt   # first time only
+docker compose --profile batch run --rm warehouse python run_warehouse_load.py
+docker compose --profile batch run --rm dbt run
+docker compose --profile batch run --rm dbt test
+```
+
 ### Project layout
 
 ```
@@ -122,7 +148,9 @@ run_ingestion.py  Manual/ad-hoc entrypoint (same ingestion package Airflow uses)
 dags/             Phase 3 — Airflow DAGs
 spark/            Phase 4 — Bronze -> Silver transformation jobs
 run_silver_upload.py  Pushes Spark's local Silver output to the S3 lake
-docker-compose.yml  Postgres + LocalStack (S3) + Airflow + Spark (on-demand)
-dbt/              Phase 5 — Silver -> Gold analytics models (next)
+warehouse/        Phase 5 — Silver -> Postgres `raw` schema loader
+run_warehouse_load.py  Entrypoint for the warehouse loader
+dbt/              Phase 5 — Postgres `raw` -> `staging` -> `gold` analytics models
+docker-compose.yml  Postgres + LocalStack (S3) + Airflow + Spark + warehouse + dbt (on-demand)
 docs/ROADMAP.md   Full phased plan
 ```

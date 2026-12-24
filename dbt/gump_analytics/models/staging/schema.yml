@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: stg_nyc_taxi
+    columns:
+      - name: pickup_at
+        tests:
+          - not_null
+      - name: pickup_location_id
+        tests:
+          - not_null
+
+  - name: stg_nyc_311
+    columns:
+      - name: unique_key
+        tests:
+          - not_null
+          - unique
+
+  - name: stg_noaa_weather
+    columns:
+      - name: weather_date
+        tests:
+          - not_null
+          - unique
+
+  - name: stg_taxi_zones
+    columns:
+      - name: location_id
+        tests:
+          - not_null
+          - unique

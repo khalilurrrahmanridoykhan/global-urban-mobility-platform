@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: dim_taxi_zones
+    columns:
+      - name: location_id
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_hourly_taxi_demand
+    columns:
+      - name: pickup_date
+        tests:
+          - not_null
+
+  - name: fct_daily_taxi_revenue
+    columns:
+      - name: pickup_date
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_weather_impact
+    columns:
+      - name: pickup_date
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_311_borough_trends
+    columns:
+      - name: created_date_only
+        tests:
+          - not_null

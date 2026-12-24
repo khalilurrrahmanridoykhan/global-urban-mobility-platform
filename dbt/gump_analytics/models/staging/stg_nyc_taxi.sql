@@ -1,0 +1,21 @@
+select
+    vendorid::int           as vendor_id,
+    tpep_pickup_datetime    as pickup_at,
+    tpep_dropoff_datetime   as dropoff_at,
+    pickup_date::date      as pickup_date,
+    pickup_hour::int        as pickup_hour,
+    pulocationid::int       as pickup_location_id,
+    dolocationid::int       as dropoff_location_id,
+    pickup_zone,
+    pickup_borough,
+    dropoff_zone,
+    dropoff_borough,
+    passenger_count::int    as passenger_count,
+    trip_distance::float    as trip_distance_miles,
+    trip_duration_minutes::float as trip_duration_minutes,
+    fare_amount::float      as fare_amount,
+    tip_amount::float       as tip_amount,
+    tolls_amount::float     as tolls_amount,
+    total_amount::float     as total_amount,
+    payment_type::int       as payment_type
+from {{ source('raw', 'raw_nyc_taxi') }}
