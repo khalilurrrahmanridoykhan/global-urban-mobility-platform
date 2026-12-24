@@ -181,6 +181,7 @@ services:
       SUPERSET_ADMIN_USER: ${SUPERSET_ADMIN_USER:-admin}
       SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin}
       SUPERSET_ADMIN_EMAIL: ${SUPERSET_ADMIN_EMAIL:-admin@example.com}
+      MAPBOX_API_KEY: ${MAPBOX_API_KEY:-}
     volumes:
       - ./superset/superset_config.py:/app/pythonpath/superset_config.py
       - ./superset/entrypoint.sh:/app/entrypoint.sh

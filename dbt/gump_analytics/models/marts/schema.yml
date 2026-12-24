@@ -33,3 +33,17 @@ models:
       - name: created_date_only
         tests:
           - not_null
+
+  - name: fct_zone_taxi_demand
+    columns:
+      - name: location_id
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_311_locations
+    columns:
+      - name: unique_key
+        tests:
+          - not_null
+          - unique

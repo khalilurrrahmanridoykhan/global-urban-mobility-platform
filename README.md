@@ -146,21 +146,38 @@ Apache Superset runs as its own container (metadata in its own `superset`
 Postgres database, same pattern as Airflow's). It connects to the `gold`
 schema the same way `warehouse`/`dbt` do — over the Compose network via the
 `postgres` service name — and ships with a provisioning script that builds
-the whole demo dashboard from scratch through the REST API (no manual
-click-through needed, though the UI works too):
+a tabbed, filterable dashboard from scratch through the REST API (no manual
+click-through needed, though the UI works too).
 
-- **Daily Taxi Revenue** — line chart, daily revenue across January 2024.
-- **Taxi Demand by Hour of Day** — bar chart, total trips per pickup hour.
-- **Daily Trips vs Max Temperature** — line chart, trip volume against NOAA
-  daily max temperature, to eyeball weather's effect on ridership.
-- **Top 311 Complaint Types** and **311 Requests by Borough** — bar/pie
-  charts off the 311 Gold mart.
+**Overview tab** — 4 KPI tiles (total trips, total revenue, total 311
+requests, avg resolution hours), a daily revenue line chart, and a GitHub-style
+calendar heatmap of daily trip volume.
+
+**Geography tab** — two real geospatial visualizations:
+- **Taxi Demand by Zone** — a choropleth built from each taxi zone's actual
+  polygon geometry (carried from bronze through Silver/Gold as GeoJSON),
+  colored by trip count. This is the real TLC zone shape data, not dots.
+- **311 Request Density** — a deck.gl hexbin heatmap over all ~283K
+  geolocated 311 requests, aggregated into hexagonal bins client-side.
+
+**Taxi Patterns tab** — demand by hour of day, and trips vs. NOAA max
+temperature (does cold weather suppress ridership?).
+
+**City Services (311) tab** — top complaint types and requests by borough.
+
+A **Borough** filter and a **Date Range** filter sit in the native-filters
+sidebar and cross-filter every chart on the dashboard.
 
 ```bash
 docker compose up -d superset           # starts on http://localhost:8088 (admin/admin)
 docker compose build superset           # first time only (adds psycopg2 to the base image)
 source .venv/bin/activate && python3 superset/build_dashboard.py   # (re)builds the dashboard
 ```
+
+The map charts render their data (polygons/hexagons) with no setup. For an
+actual street-map background under them, add a free Mapbox token
+(`MAPBOX_API_KEY` in `.env`, from https://account.mapbox.com/) and restart
+Superset — optional, not required for the charts to work.
 
 The script is idempotent — re-running it finds the existing database,
 datasets, charts and dashboard by name and updates them in place instead of

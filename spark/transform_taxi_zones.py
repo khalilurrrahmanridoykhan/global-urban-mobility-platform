@@ -1,5 +1,5 @@
-"""Bronze -> Silver: NYC Taxi Zone lookup (tabular columns only; the full
-geometry stays in bronze - Gold-layer geospatial work is a later phase)."""
+"""Bronze -> Silver: NYC Taxi Zone lookup, including each zone's polygon
+geometry (kept as a GeoJSON string column) for Phase 7's zone-level map."""
 from pyspark.sql import functions as F
 
 from common import BRONZE_DIR, SILVER_DIR, get_spark
@@ -13,6 +13,7 @@ def run():
         F.col("locationid").cast("int").alias("location_id"),
         F.col("zone"),
         F.col("borough"),
+        F.to_json(F.col("the_geom")).alias("the_geom_json"),
     ).dropDuplicates(["location_id"])
 
     silver.write.mode("overwrite").parquet(f"{SILVER_DIR}/taxi_zones")
