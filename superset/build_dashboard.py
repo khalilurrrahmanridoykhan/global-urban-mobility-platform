@@ -17,6 +17,14 @@ BASE = os.getenv("SUPERSET_URL", "http://localhost:8088")
 USER = os.getenv("SUPERSET_ADMIN_USER", "admin")
 PASSWORD = os.getenv("SUPERSET_ADMIN_PASSWORD", "admin")
 
+# CARTO's free, tokenless vector basemap styles - used instead of Mapbox's
+# `mapbox://styles/...` identifiers so the map charts show real street tiles
+# without anyone needing to sign up for a Mapbox account.
+CARTO_VOYAGER = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
+CARTO_DARK = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+
+JAN_2024 = "2024-01-01 : 2024-02-01"
+
 session = requests.Session()
 
 
@@ -64,7 +72,9 @@ def get_or_create_dataset(database_id: int, table_name: str) -> int:
     resp.raise_for_status()
     results = resp.json()["result"]
     if results:
-        return results[0]["id"]
+        dataset_id = results[0]["id"]
+        session.put(f"{BASE}/api/v1/dataset/{dataset_id}/refresh")
+        return dataset_id
 
     resp = session.post(
         f"{BASE}/api/v1/dataset/",
@@ -132,8 +142,7 @@ def get_or_create_chart(slice_name: str, datasource_id: int, viz_type: str, para
 
 
 def build_layout(charts: dict) -> dict:
-    """Four-tab layout: Overview (KPIs), Geography (maps), Taxi Patterns,
-    City Services (311). Returns a Superset v2 position_json dict."""
+    """Four-tab layout: Overview, Geography, Taxi Patterns, City Services."""
     grid = {
         "DASHBOARD_VERSION_KEY": "v2",
         "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
@@ -147,27 +156,33 @@ def build_layout(charts: dict) -> dict:
         "HEADER_ID": {"type": "HEADER", "id": "HEADER_ID", "meta": {"text": "NYC Urban Mobility & Intelligence Platform"}},
     }
 
+    # Each row entry: (list_of_chart_keys, row_height)
     tabs = {
         "TAB-overview": ("Overview", [
-            ["kpi_trips", "kpi_revenue", "kpi_311", "kpi_resolution"],
-            ["revenue"],
-            ["calendar"],
+            (["kpi_trips", "kpi_revenue", "kpi_311", "kpi_resolution"], 32),
+            (["revenue", "trip_count_trend"], 55),
+            (["fare_vs_tip", "weekday_pattern"], 55),
+            (["calendar"], 60),
         ]),
         "TAB-geo": ("Geography", [
-            ["zone_map"],
-            ["hex_map"],
+            (["zone_map"], 75),
+            (["hex_map"], 75),
+            (["top_zones_trips", "top_zones_revenue"], 55),
         ]),
         "TAB-taxi": ("Taxi Patterns", [
-            ["hourly_demand", "weather"],
+            (["hourly_demand", "avg_distance_by_hour"], 55),
+            (["weather", "avg_fare_by_hour"], 55),
         ]),
         "TAB-311": ("City Services (311)", [
-            ["complaints", "borough"],
+            (["complaints", "borough"], 55),
+            (["c311_daily_trend", "agency"], 55),
+            (["resolution_by_type"], 55),
         ]),
     }
 
     for tab_id, (label, rows) in tabs.items():
         row_ids = []
-        for i, row_keys in enumerate(rows):
+        for i, (row_keys, row_height) in enumerate(rows):
             row_id = f"ROW-{tab_id}-{i}"
             row_ids.append(row_id)
             width = max(12 // len(row_keys), 3)
@@ -182,7 +197,7 @@ def build_layout(charts: dict) -> dict:
                     "parents": ["ROOT_ID", "GRID_ID", "TABS-main", tab_id, row_id],
                     "meta": {
                         "width": width,
-                        "height": 25 if key.startswith("kpi_") else 50,
+                        "height": row_height,
                         "chartId": charts[key],
                         "sliceName": key,
                     },
@@ -223,61 +238,84 @@ def main():
 
     charts = {}
 
-    charts["kpi_trips"] = get_or_create_chart(
-        "KPI - Total Taxi Trips", ds_daily, "big_number_total",
-        {
-            "datasource": f"{ds_daily}__table", "viz_type": "big_number_total",
-            "metric": metric("trip_count", "SUM", "Total Trips"),
-            "adhoc_filters": [], "subheader": "January 2024",
-            "y_axis_format": "SMART_NUMBER", "header_font_size": 0.4, "subheader_font_size": 0.15,
-        },
-        {"metrics": [metric("trip_count", "SUM", "Total Trips")], "row_limit": 1, "time_range": "No filter"},
-    )
+    # ---------- Overview: KPI trend cards ----------
+    def kpi_trend(slice_name, ds_id, granularity, col, agg, label, subheader, fmt="SMART_NUMBER"):
+        return get_or_create_chart(
+            slice_name, ds_id, "big_number",
+            {
+                "datasource": f"{ds_id}__table", "viz_type": "big_number",
+                "metric": metric(col, agg, label),
+                "granularity_sqla": granularity, "time_grain_sqla": "P1D",
+                "time_range": JAN_2024, "adhoc_filters": [],
+                "show_trend_line": True, "start_y_axis_at_zero": False,
+                "subheader": subheader, "y_axis_format": fmt,
+                "header_font_size": 0.3, "subheader_font_size": 0.12,
+                "color_picker": {"r": 0, "g": 122, "b": 135, "a": 1},
+            },
+            {
+                "metrics": [metric(col, agg, label)], "row_limit": 100,
+                "time_range": JAN_2024, "granularity": granularity,
+                "is_timeseries": True, "extras": {"time_grain_sqla": "P1D"},
+            },
+        )
 
-    charts["kpi_revenue"] = get_or_create_chart(
-        "KPI - Total Taxi Revenue", ds_daily, "big_number_total",
-        {
-            "datasource": f"{ds_daily}__table", "viz_type": "big_number_total",
-            "metric": metric("total_revenue", "SUM", "Total Revenue"),
-            "adhoc_filters": [], "subheader": "January 2024 (USD)",
-            "y_axis_format": "$,.3s", "header_font_size": 0.4, "subheader_font_size": 0.15,
-        },
-        {"metrics": [metric("total_revenue", "SUM", "Total Revenue")], "row_limit": 1, "time_range": "No filter"},
-    )
+    charts["kpi_trips"] = kpi_trend(
+        "KPI - Total Taxi Trips", ds_daily, "pickup_date", "trip_count", "SUM", "Total Trips", "January 2024")
+    charts["kpi_revenue"] = kpi_trend(
+        "KPI - Total Taxi Revenue", ds_daily, "pickup_date", "total_revenue", "SUM", "Total Revenue", "January 2024 (USD)", "$,.3s")
+    charts["kpi_311"] = kpi_trend(
+        "KPI - Total 311 Requests", ds_311, "created_date_only", "request_count", "SUM", "Total Requests", "January 2024, all boroughs")
+    charts["kpi_resolution"] = kpi_trend(
+        "KPI - Avg 311 Resolution Hours", ds_311, "created_date_only", "avg_resolution_hours", "AVG", "Avg Resolution (hrs)", "Across all complaint types")
 
-    charts["kpi_311"] = get_or_create_chart(
-        "KPI - Total 311 Requests", ds_311, "big_number_total",
-        {
-            "datasource": f"{ds_311}__table", "viz_type": "big_number_total",
-            "metric": metric("request_count", "SUM", "Total Requests"),
-            "adhoc_filters": [], "subheader": "January 2024, all boroughs",
-            "y_axis_format": "SMART_NUMBER", "header_font_size": 0.4, "subheader_font_size": 0.15,
-        },
-        {"metrics": [metric("request_count", "SUM", "Total Requests")], "row_limit": 1, "time_range": "No filter"},
-    )
+    # ---------- Overview: trend charts ----------
+    def area_line(slice_name, ds_id, x_col, metrics, color_scheme="echarts4"):
+        return get_or_create_chart(
+            slice_name, ds_id, "echarts_timeseries_line",
+            {
+                "datasource": f"{ds_id}__table", "viz_type": "echarts_timeseries_line",
+                "x_axis": x_col, "time_grain_sqla": "P1D",
+                "metrics": metrics, "groupby": [], "adhoc_filters": [],
+                "row_limit": 10000, "x_axis_sort_asc": True,
+                "contributionMode": None, "area": True, "opacity": 0.3,
+                "markerEnabled": True, "markerSize": 6,
+                "color_scheme": color_scheme, "seriesType": "line",
+                "x_axis_title": "Date", "x_axis_title_margin": 30,
+                "y_axis_title_margin": 50, "show_legend": True,
+            },
+            {
+                "columns": [x_col], "metrics": metrics, "groupby": [x_col],
+                "row_limit": 100, "time_range": "No filter",
+            },
+        )
 
-    charts["kpi_resolution"] = get_or_create_chart(
-        "KPI - Avg 311 Resolution Hours", ds_311, "big_number_total",
-        {
-            "datasource": f"{ds_311}__table", "viz_type": "big_number_total",
-            "metric": metric("avg_resolution_hours", "AVG", "Avg Resolution (hrs)"),
-            "adhoc_filters": [], "subheader": "Across all complaint types",
-            "y_axis_format": "SMART_NUMBER", "header_font_size": 0.4, "subheader_font_size": 0.15,
-        },
-        {"metrics": [metric("avg_resolution_hours", "AVG", "Avg Resolution (hrs)")], "row_limit": 1, "time_range": "No filter"},
-    )
+    charts["revenue"] = area_line(
+        "Daily Taxi Revenue - January 2024", ds_daily, "pickup_date",
+        [metric("total_revenue", "SUM", "Total Revenue")])
 
-    charts["revenue"] = get_or_create_chart(
-        "Daily Taxi Revenue - January 2024", ds_daily, "echarts_timeseries_line",
+    charts["trip_count_trend"] = area_line(
+        "Daily Trip Count Trend", ds_daily, "pickup_date",
+        [metric("trip_count", "SUM", "Trip Count")], color_scheme="supersetColors")
+
+    charts["fare_vs_tip"] = area_line(
+        "Daily Fare vs Tip Revenue", ds_daily, "pickup_date",
+        [metric("total_fare", "SUM", "Fare"), metric("total_tip", "SUM", "Tip")],
+        color_scheme="googleCategory10c")
+
+    # Weekday pattern: numeric day_of_week on the x-axis, sorted ascending
+    # (Mon=1 ... Sun=7) so bars read left-to-right in calendar order.
+    charts["weekday_pattern"] = get_or_create_chart(
+        "Average Trips by Day of Week", ds_daily, "echarts_timeseries_bar",
         {
-            "datasource": f"{ds_daily}__table", "viz_type": "echarts_timeseries_line",
-            "x_axis": "pickup_date", "time_grain_sqla": "P1D",
-            "metrics": [metric("total_revenue", "SUM", "Total Revenue")],
-            "groupby": [], "adhoc_filters": [], "row_limit": 10000, "x_axis_sort_asc": True,
+            "datasource": f"{ds_daily}__table", "viz_type": "echarts_timeseries_bar",
+            "x_axis": "day_of_week", "metrics": [metric("trip_count", "AVG", "Avg Trips")],
+            "groupby": [], "adhoc_filters": [], "row_limit": 7, "x_axis_sort_asc": True,
+            "color_scheme": "bnbColors", "x_axis_title": "Day of Week (1=Mon, 7=Sun)",
+            "show_legend": False,
         },
         {
-            "columns": ["pickup_date"], "metrics": [metric("total_revenue", "SUM", "Total Revenue")],
-            "groupby": ["pickup_date"], "row_limit": 100, "time_range": "No filter",
+            "columns": ["day_of_week"], "metrics": [metric("trip_count", "AVG", "Avg Trips")],
+            "groupby": ["day_of_week"], "row_limit": 7, "time_range": "No filter",
         },
     )
 
@@ -288,10 +326,8 @@ def main():
             "granularity_sqla": "pickup_date", "time_grain_sqla": "P1D",
             "metrics": [metric("trip_count", "SUM", "Trips")],
             "domain_granularity": "month", "subdomain_granularity": "day",
-            "adhoc_filters": [], "linear_color_scheme": "schemeBlues", "cell_size": 10,
-            # cal_heatmap computes its grid layout from since/until, so it
-            # can't fall back on "No filter" like the other charts here.
-            "time_range": "2024-01-01 : 2024-02-01",
+            "adhoc_filters": [], "linear_color_scheme": "schemeOrRd", "cell_size": 28,
+            "cell_padding": 3, "steps": 8, "time_range": JAN_2024,
         },
         {
             "columns": ["pickup_date"], "metrics": [metric("trip_count", "SUM", "Trips")],
@@ -299,61 +335,7 @@ def main():
         },
     )
 
-    charts["hourly_demand"] = get_or_create_chart(
-        "Taxi Demand by Hour of Day", ds_hourly, "dist_bar",
-        {
-            "datasource": f"{ds_hourly}__table", "viz_type": "dist_bar",
-            "metrics": [metric("trip_count", "SUM", "Trips")],
-            "groupby": ["pickup_hour"], "adhoc_filters": [], "row_limit": 24, "order_desc": False,
-        },
-        {
-            "columns": ["pickup_hour"], "metrics": [metric("trip_count", "SUM", "Trips")],
-            "groupby": ["pickup_hour"], "row_limit": 24, "time_range": "No filter",
-        },
-    )
-
-    charts["weather"] = get_or_create_chart(
-        "Daily Trips vs Max Temperature", ds_weather, "echarts_timeseries_line",
-        {
-            "datasource": f"{ds_weather}__table", "viz_type": "echarts_timeseries_line",
-            "x_axis": "pickup_date", "time_grain_sqla": "P1D",
-            "metrics": [metric("trip_count", "SUM", "Trips"), metric("tmax_c", "AVG", "Max Temp (C)")],
-            "groupby": [], "adhoc_filters": [], "row_limit": 10000, "x_axis_sort_asc": True,
-        },
-        {
-            "columns": ["pickup_date"],
-            "metrics": [metric("trip_count", "SUM", "Trips"), metric("tmax_c", "AVG", "Max Temp (C)")],
-            "groupby": ["pickup_date"], "row_limit": 100, "time_range": "No filter",
-        },
-    )
-
-    charts["complaints"] = get_or_create_chart(
-        "Top 311 Complaint Types", ds_311, "dist_bar",
-        {
-            "datasource": f"{ds_311}__table", "viz_type": "dist_bar",
-            "metrics": [metric("request_count", "SUM", "Requests")],
-            "groupby": ["complaint_type"], "adhoc_filters": [], "row_limit": 10, "order_desc": True,
-        },
-        {
-            "columns": ["complaint_type"], "metrics": [metric("request_count", "SUM", "Requests")],
-            "groupby": ["complaint_type"], "orderby": [[metric("request_count", "SUM", "Requests"), False]],
-            "row_limit": 10, "time_range": "No filter",
-        },
-    )
-
-    charts["borough"] = get_or_create_chart(
-        "311 Requests by Borough", ds_311, "pie",
-        {
-            "datasource": f"{ds_311}__table", "viz_type": "pie",
-            "metric": metric("request_count", "SUM", "Requests"),
-            "groupby": ["borough"], "adhoc_filters": [], "row_limit": 10,
-        },
-        {
-            "columns": ["borough"], "metrics": [metric("request_count", "SUM", "Requests")],
-            "groupby": ["borough"], "row_limit": 10, "time_range": "No filter",
-        },
-    )
-
+    # ---------- Geography ----------
     charts["zone_map"] = get_or_create_chart(
         "Taxi Demand by Zone (Map)", ds_zones, "deck_polygon",
         {
@@ -363,10 +345,11 @@ def main():
             "point_radius_fixed": {"type": "fix", "value": 500},
             "filled": True, "stroked": True, "extruded": False, "multiplier": 1,
             "js_columns": ["zone", "borough"], "js_data_mutator": "", "js_tooltip": "", "js_onclick_href": "",
-            "mapbox_style": "mapbox://styles/mapbox/light-v9",
-            "viewport": {"longitude": -73.97, "latitude": 40.73, "zoom": 10, "bearing": 0, "pitch": 0},
+            "mapbox_style": CARTO_VOYAGER,
+            "viewport": {"longitude": -73.97, "latitude": 40.73, "zoom": 10.2, "bearing": 0, "pitch": 0},
             "adhoc_filters": [], "groupby": ["location_id", "zone", "borough"], "row_limit": 1000,
             "color_scheme": "supersetColors", "linear_color_scheme": "schemeYlOrRd",
+            "opacity": 70,
         },
         {
             "columns": ["location_id", "zone", "borough", "the_geom_json"],
@@ -385,11 +368,144 @@ def main():
             "point_radius_fixed": {"type": "fix", "value": 500},
             "grid_size": 40, "extruded": True,
             "js_columns": ["complaint_type", "borough"], "js_data_mutator": "", "js_tooltip": "", "js_onclick_href": "",
-            "mapbox_style": "mapbox://styles/mapbox/dark-v9",
-            "viewport": {"longitude": -73.97, "latitude": 40.73, "zoom": 10, "bearing": 0, "pitch": 30},
+            "mapbox_style": CARTO_DARK,
+            "viewport": {"longitude": -73.97, "latitude": 40.73, "zoom": 10.2, "bearing": 0, "pitch": 35},
             "adhoc_filters": [], "row_limit": 50000, "linear_color_scheme": "schemeYlOrRd",
         },
         {"columns": ["longitude", "latitude"], "metrics": ["count"], "row_limit": 5, "time_range": "No filter"},
+    )
+
+    def top_zones(slice_name, col, label, color):
+        return get_or_create_chart(
+            slice_name, ds_zones, "echarts_timeseries_bar",
+            {
+                "datasource": f"{ds_zones}__table", "viz_type": "echarts_timeseries_bar",
+                "x_axis": "zone", "metrics": [metric(col, "SUM", label)],
+                "groupby": [], "adhoc_filters": [], "row_limit": 15,
+                "order_desc": True, "color_scheme": color, "show_legend": False,
+                "orientation": "horizontal",
+            },
+            {
+                "columns": ["zone"], "metrics": [metric(col, "SUM", label)],
+                "groupby": ["zone"], "orderby": [[metric(col, "SUM", label), False]],
+                "row_limit": 15, "time_range": "No filter",
+            },
+        )
+
+    charts["top_zones_trips"] = top_zones("Top 15 Zones by Trip Count", "trip_count", "Trips", "lyftColors")
+    charts["top_zones_revenue"] = top_zones("Top 15 Zones by Revenue", "total_revenue", "Revenue", "googleCategory20c")
+
+    # ---------- Taxi Patterns ----------
+    charts["hourly_demand"] = get_or_create_chart(
+        "Taxi Demand by Hour of Day", ds_hourly, "echarts_timeseries_bar",
+        {
+            "datasource": f"{ds_hourly}__table", "viz_type": "echarts_timeseries_bar",
+            "x_axis": "pickup_hour", "metrics": [metric("trip_count", "SUM", "Trips")],
+            "groupby": [], "adhoc_filters": [], "row_limit": 24, "x_axis_sort_asc": True,
+            "color_scheme": "d3Category20", "show_legend": False, "x_axis_title": "Hour of Day",
+        },
+        {
+            "columns": ["pickup_hour"], "metrics": [metric("trip_count", "SUM", "Trips")],
+            "groupby": ["pickup_hour"], "row_limit": 24, "time_range": "No filter",
+        },
+    )
+
+    charts["avg_distance_by_hour"] = get_or_create_chart(
+        "Average Trip Distance by Hour", ds_hourly, "echarts_timeseries_line",
+        {
+            "datasource": f"{ds_hourly}__table", "viz_type": "echarts_timeseries_line",
+            "x_axis": "pickup_hour", "metrics": [metric("avg_trip_distance_miles", "AVG", "Avg Distance (mi)")],
+            "groupby": [], "adhoc_filters": [], "row_limit": 24, "x_axis_sort_asc": True,
+            "area": True, "opacity": 0.3, "markerEnabled": True, "color_scheme": "echarts4",
+            "x_axis_title": "Hour of Day", "show_legend": False,
+        },
+        {
+            "columns": ["pickup_hour"], "metrics": [metric("avg_trip_distance_miles", "AVG", "Avg Distance")],
+            "groupby": ["pickup_hour"], "row_limit": 24, "time_range": "No filter",
+        },
+    )
+
+    charts["weather"] = area_line(
+        "Daily Trips vs Max Temperature", ds_weather, "pickup_date",
+        [metric("trip_count", "SUM", "Trips"), metric("tmax_c", "AVG", "Max Temp (C)")],
+        color_scheme="d3Category10")
+
+    charts["avg_fare_by_hour"] = get_or_create_chart(
+        "Average Fare by Hour", ds_hourly, "echarts_timeseries_bar",
+        {
+            "datasource": f"{ds_hourly}__table", "viz_type": "echarts_timeseries_bar",
+            "x_axis": "pickup_hour", "metrics": [metric("avg_fare_amount", "AVG", "Avg Fare ($)")],
+            "groupby": [], "adhoc_filters": [], "row_limit": 24, "x_axis_sort_asc": True,
+            "color_scheme": "preset1", "show_legend": False, "x_axis_title": "Hour of Day",
+        },
+        {
+            "columns": ["pickup_hour"], "metrics": [metric("avg_fare_amount", "AVG", "Avg Fare")],
+            "groupby": ["pickup_hour"], "row_limit": 24, "time_range": "No filter",
+        },
+    )
+
+    # ---------- City Services (311) ----------
+    charts["complaints"] = get_or_create_chart(
+        "Top 311 Complaint Types", ds_311, "echarts_timeseries_bar",
+        {
+            "datasource": f"{ds_311}__table", "viz_type": "echarts_timeseries_bar",
+            "x_axis": "complaint_type", "metrics": [metric("request_count", "SUM", "Requests")],
+            "groupby": [], "adhoc_filters": [], "row_limit": 10, "order_desc": True,
+            "color_scheme": "googleCategory20c", "show_legend": False, "orientation": "horizontal",
+        },
+        {
+            "columns": ["complaint_type"], "metrics": [metric("request_count", "SUM", "Requests")],
+            "groupby": ["complaint_type"], "orderby": [[metric("request_count", "SUM", "Requests"), False]],
+            "row_limit": 10, "time_range": "No filter",
+        },
+    )
+
+    charts["borough"] = get_or_create_chart(
+        "311 Requests by Borough", ds_311, "pie",
+        {
+            "datasource": f"{ds_311}__table", "viz_type": "pie",
+            "metric": metric("request_count", "SUM", "Requests"),
+            "groupby": ["borough"], "adhoc_filters": [], "row_limit": 10,
+            "color_scheme": "lyftColors", "show_labels_threshold": 5,
+            "label_type": "key_percent", "show_legend": True, "donut": True,
+        },
+        {
+            "columns": ["borough"], "metrics": [metric("request_count", "SUM", "Requests")],
+            "groupby": ["borough"], "row_limit": 10, "time_range": "No filter",
+        },
+    )
+
+    charts["c311_daily_trend"] = area_line(
+        "Daily 311 Volume Trend", ds_311, "created_date_only",
+        [metric("request_count", "SUM", "Requests")], color_scheme="bnbColors")
+
+    charts["agency"] = get_or_create_chart(
+        "311 Requests by Agency", ds_311_pts, "echarts_timeseries_bar",
+        {
+            "datasource": f"{ds_311_pts}__table", "viz_type": "echarts_timeseries_bar",
+            "x_axis": "agency", "metrics": ["count"],
+            "groupby": [], "adhoc_filters": [], "row_limit": 10, "order_desc": True,
+            "color_scheme": "d3Category20b", "show_legend": False, "orientation": "horizontal",
+        },
+        {
+            "columns": ["agency"], "metrics": ["count"], "groupby": ["agency"],
+            "orderby": [["count", False]], "row_limit": 10, "time_range": "No filter",
+        },
+    )
+
+    charts["resolution_by_type"] = get_or_create_chart(
+        "Avg Resolution Time by Complaint Type", ds_311, "echarts_timeseries_bar",
+        {
+            "datasource": f"{ds_311}__table", "viz_type": "echarts_timeseries_bar",
+            "x_axis": "complaint_type", "metrics": [metric("avg_resolution_hours", "AVG", "Avg Hours")],
+            "groupby": [], "adhoc_filters": [], "row_limit": 10, "order_desc": True,
+            "color_scheme": "googleCategory10c", "show_legend": False, "orientation": "horizontal",
+        },
+        {
+            "columns": ["complaint_type"], "metrics": [metric("avg_resolution_hours", "AVG", "Avg Hours")],
+            "groupby": ["complaint_type"], "orderby": [[metric("avg_resolution_hours", "AVG", "Avg Hours"), False]],
+            "row_limit": 10, "time_range": "No filter",
+        },
     )
 
     print("Chart ids:", charts)
@@ -425,7 +541,7 @@ def main():
             {
                 "show_native_filters": True,
                 "native_filter_configuration": native_filters,
-                "color_scheme": "supersetColors",
+                "color_scheme": "echarts4",
                 "label_colors": {},
             }
         ),
