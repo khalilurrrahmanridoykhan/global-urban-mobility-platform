@@ -1,0 +1,104 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gump-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gump}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gump}
+      POSTGRES_DB: ${POSTGRES_DB:-gump}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gump}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1g
+
+  # S3-compatible data lake. MinIO stopped distributing free public Docker images
+  # in late 2025, so this project uses LocalStack's S3 service instead - same S3
+  # API, same bronze/silver/gold bucket layout. Pinned to 4.0 (last tag before
+  # LocalStack's "latest" image started requiring a paid LOCALSTACK_AUTH_TOKEN) -
+  # do not bump to `latest`.
+  localstack:
+    image: localstack/localstack:4.0
+    container_name: gump-localstack
+    environment:
+      - SERVICES=s3
+      - PERSISTENCE=1
+      - DEFAULT_REGION=us-east-1
+    ports:
+      - "4566:4566"
+    volumes:
+      - localstack_data:/var/lib/localstack
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 2g
+
+  # Phase 3: Airflow (LocalExecutor, standalone mode - webserver+scheduler+
+  # dag-processor+triggerer in one process to save RAM). Reuses the Postgres
+  # container above via a separate `airflow` database.
+  airflow:
+    image: apache/airflow:3.4.0
+    container_name: gump-airflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/dags
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-gump}:${POSTGRES_PASSWORD:-gump}@postgres/airflow
+      _PIP_ADDITIONAL_REQUIREMENTS: "boto3==1.35.36 python-dotenv==1.0.1"
+      # Ingestion config - container-network hostnames, not localhost
+      RAW_DATA_DIR: /opt/airflow/project/data/bronze
+      S3_ENDPOINT: http://localstack:4566
+      S3_ACCESS_KEY: test
+      S3_SECRET_KEY: test
+      S3_REGION: us-east-1
+      BRONZE_BUCKET: ${BRONZE_BUCKET:-bronze}
+      TAXI_MONTHS: ${TAXI_MONTHS:-2024-01}
+      TAXI_COLORS: ${TAXI_COLORS:-yellow}
+      NOAA_STATION_ID: ${NOAA_STATION_ID:-USW00094728}
+      SERVICE_REQUEST_START_DATE: ${SERVICE_REQUEST_START_DATE:-2024-01-01}
+      SERVICE_REQUEST_END_DATE: ${SERVICE_REQUEST_END_DATE:-2024-02-01}
+    volumes:
+      - .:/opt/airflow/project:ro
+      - ./data:/opt/airflow/project/data
+    ports:
+      - "8080:8080"
+    command: standalone
+    mem_limit: 2g
+
+  # Phase 4: Spark batch jobs. Not a long-running service - invoke on demand:
+  #   docker compose --profile batch run --rm spark /opt/spark/bin/spark-submit \
+  #     --master local[*] --driver-memory 2g spark/transform_taxi.py
+  # Reads/writes the local data/ mount directly (no S3A/Hadoop connector setup
+  # needed); Silver output is pushed to the S3 lake afterwards via
+  # `python run_silver_upload.py` on the host, reusing the same boto3 helper
+  # Phase 1/2 ingestion uses for Bronze.
+  spark:
+    image: apache/spark-py:latest
+    container_name: gump-spark
+    working_dir: /opt/project
+    volumes:
+      - .:/opt/project
+    environment:
+      RAW_DATA_DIR: /opt/project/data/bronze
+      SILVER_DATA_DIR: /opt/project/data/silver
+      SERVICE_REQUEST_START_DATE: ${SERVICE_REQUEST_START_DATE:-2024-01-01}
+      SERVICE_REQUEST_END_DATE: ${SERVICE_REQUEST_END_DATE:-2024-02-01}
+      PYTHONPATH: /opt/project/spark
+    profiles: ["batch"]
+    mem_limit: 3g
+
+volumes:
+  postgres_data:
+  localstack_data:

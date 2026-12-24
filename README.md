@@ -1,0 +1,128 @@
+# Global Urban Mobility & Intelligence Platform
+
+An end-to-end data engineering platform that ingests, processes, and analyzes real
+public data about New York City's transportation, weather, and city services — built
+to demonstrate production-style data engineering (not just a dashboard).
+
+## Data sources (all real, public, non-synthetic)
+
+| Source | Dataset | Update cadence |
+|---|---|---|
+| [NYC TLC](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) | Yellow/Green Taxi & FHV trip records (Parquet) | Monthly |
+| [NOAA GHCN-Daily](https://www.ncei.noaa.gov/pub/data/ghcn/daily/) | Daily temperature, precipitation, snowfall | Daily |
+| [NYC 311](https://data.cityofnewyork.us/resource/erm2-nwe9.json) | City service requests (noise, street condition, sanitation, etc.) | Daily |
+| [NYC Taxi Zones](https://data.cityofnewyork.us/d/8meu-9t5y) | Zone ID → Borough/Zone name lookup | Static reference |
+
+## Architecture (Medallion Lakehouse)
+
+```
+Sources (TLC / NOAA / 311 / Taxi Zones)
+      -> Python ingestion
+      -> LocalStack S3 (S3-compatible) — Bronze layer, raw as published
+      -> Spark — cleaning/transformation -> Silver layer
+      -> dbt + Postgres — Gold layer (analytics-ready models)
+      -> Apache Superset — dashboards
+```
+
+Orchestrated by Airflow, containerized with Docker Compose.
+
+> **Note on the data lake:** the plan originally called for MinIO, but MinIO
+> stopped distributing free public Docker images in late 2025 (pulls now fail with
+> "pull access denied" on both Docker Hub and Quay). This project uses
+> [LocalStack](https://www.localstack.io/)'s S3 service instead — same S3 API,
+> same bronze/silver/gold bucket layout, no registry login required.
+
+## Why the plan was trimmed for local development
+
+The original design assumed a 4 vCPU / 16 GB RAM / 200 GB VPS running the full stack
+(Airflow + Spark + Kafka + Iceberg + dbt + ClickHouse + Superset + MinIO + Postgres)
+concurrently. This machine has **8 GB RAM**, which can't run all of that at once
+without constant OOM kills. See [docs/ROADMAP.md](docs/ROADMAP.md) for the phased,
+locally-realistic build order — core stack first (ingestion, lake, orchestration,
+Spark, Gold models), Kafka/Iceberg/ClickHouse later on a VPS or with scaled-down
+Docker resource limits.
+
+## Phase 1 + 2 — Ingestion & Data Lake (done)
+
+Downloads one month of real NYC TLC taxi data, NOAA weather history for Central
+Park station, NYC 311 service requests for the matching period, and the taxi zone
+lookup table, then uploads them as-is into a LocalStack S3 bronze bucket.
+
+### Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # adjust TAXI_MONTHS / date ranges if you want a different period
+
+docker compose up -d           # starts Postgres + LocalStack (S3)
+python run_ingestion.py        # downloads bronze data and uploads it to the lake
+```
+
+Browse the bucket: `aws --endpoint-url http://localhost:4566 s3 ls s3://bronze --recursive`
+
+## Phase 3 — Airflow orchestration (done)
+
+`dags/gump_bronze_ingestion.py` runs the same four extractors as parallel tasks,
+then uploads to the lake - with real retries (3x, 2 min backoff), a monthly
+schedule, and a UI, instead of one flat script.
+
+```bash
+docker compose up -d airflow      # starts on top of the already-running postgres/localstack
+docker exec gump-airflow cat /opt/airflow/simple_auth_manager_passwords.json.generated
+```
+
+Open http://localhost:8080 (user `admin`, password from the command above).
+
+```bash
+docker exec gump-airflow airflow dags trigger gump_bronze_ingestion   # run it manually
+docker exec gump-airflow airflow dags list-runs -d gump_bronze_ingestion
+```
+
+Airflow reuses the same Postgres container (separate `airflow` database) and
+reads/writes the same `data/bronze/` folder and `bronze` S3 bucket as
+`run_ingestion.py` - both are interchangeable, idempotent entrypoints into the
+same `ingestion/` package now.
+
+## Phase 4 — Spark Bronze -> Silver (done)
+
+Each job reads Bronze straight off the local `data/` mount (no Hadoop S3A/jar
+juggling needed) and writes cleaned, partitioned Parquet to `data/silver/`:
+
+- `transform_taxi.py` — dedupes trips, drops bad fares/distances and a handful
+  of rows with corrupted vendor timestamps (some TLC rows claim pickups in
+  2002/2009), joins in pickup/dropoff zone + borough names, partitions by
+  `pickup_date`.
+- `transform_weather.py` — pivots NOAA's long element-per-row format into one
+  row per day (`tmax_c`, `tmin_c`, `precip_mm`, `snow_mm`).
+- `transform_311.py` — dedupes by `unique_key`, types the timestamps, computes
+  `resolution_hours`, partitions by `created_date_only`.
+- `transform_taxi_zones.py` — tabular zone/borough lookup (geometry stays in bronze).
+
+```bash
+docker compose --profile batch run --rm spark \
+  /opt/spark/bin/spark-submit --master "local[*]" --driver-memory 2g spark/transform_taxi_zones.py
+# ...same for transform_weather.py, transform_311.py, transform_taxi.py
+
+python run_silver_upload.py     # pushes data/silver/ to the `silver` S3 bucket
+```
+
+The `spark` service only runs on demand (Compose `profiles: ["batch"]`) - it
+never starts with a plain `docker compose up`, since it's the heaviest
+container and isn't needed between batch runs. Stop Airflow first
+(`docker compose stop airflow`) before a Spark run on this machine if RAM gets
+tight - see `docs/ROADMAP.md`.
+
+### Project layout
+
+```
+ingestion/        Phase 1 — data collectors (one module per source)
+run_ingestion.py  Manual/ad-hoc entrypoint (same ingestion package Airflow uses)
+dags/             Phase 3 — Airflow DAGs
+spark/            Phase 4 — Bronze -> Silver transformation jobs
+run_silver_upload.py  Pushes Spark's local Silver output to the S3 lake
+docker-compose.yml  Postgres + LocalStack (S3) + Airflow + Spark (on-demand)
+dbt/              Phase 5 — Silver -> Gold analytics models (next)
+docs/ROADMAP.md   Full phased plan
+```
