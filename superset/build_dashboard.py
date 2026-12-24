@@ -289,6 +289,9 @@ def main():
             "metrics": [metric("trip_count", "SUM", "Trips")],
             "domain_granularity": "month", "subdomain_granularity": "day",
             "adhoc_filters": [], "linear_color_scheme": "schemeBlues", "cell_size": 10,
+            # cal_heatmap computes its grid layout from since/until, so it
+            # can't fall back on "No filter" like the other charts here.
+            "time_range": "2024-01-01 : 2024-02-01",
         },
         {
             "columns": ["pickup_date"], "metrics": [metric("trip_count", "SUM", "Trips")],
