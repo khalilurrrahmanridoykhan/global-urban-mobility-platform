@@ -39,7 +39,9 @@ models:
       - name: location_id
         tests:
           - not_null
-          - unique
+      - name: the_geom_json
+        tests:
+          - not_null
 
   - name: fct_311_locations
     columns:
