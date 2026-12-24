@@ -17,11 +17,13 @@ BASE = os.getenv("SUPERSET_URL", "http://localhost:8088")
 USER = os.getenv("SUPERSET_ADMIN_USER", "admin")
 PASSWORD = os.getenv("SUPERSET_ADMIN_PASSWORD", "admin")
 
-# CARTO's free, tokenless vector basemap styles - used instead of Mapbox's
-# `mapbox://styles/...` identifiers so the map charts show real street tiles
-# without anyone needing to sign up for a Mapbox account.
-CARTO_VOYAGER = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json"
-CARTO_DARK = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+# Official Mapbox style URIs (same ones Superset's own example dashboards
+# use). mapbox-gl.js needs a real MAPBOX_API_KEY to render any basemap at
+# all, and only fully trusts its own `mapbox://styles/...` identifiers -
+# plain https:// style.json URLs (e.g. CARTO's) loaded as JSON fine but the
+# tile layers silently failed to paint. Requires MAPBOX_API_KEY in .env.
+CARTO_VOYAGER = "mapbox://styles/mapbox/light-v9"
+CARTO_DARK = "mapbox://styles/mapbox/dark-v9"
 
 JAN_2024 = "2024-01-01 : 2024-02-01"
 
