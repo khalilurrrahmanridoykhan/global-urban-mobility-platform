@@ -18,3 +18,15 @@ FEATURE_FLAGS = {
 # tiles underneath. Get a free token at https://account.mapbox.com/ and set
 # MAPBOX_API_KEY in .env if you want the basemap.
 MAPBOX_API_KEY = os.environ.get("MAPBOX_API_KEY", "")
+
+# The base image sets SUPERSET_ENV=production, which auto-enables Superset's
+# built-in API rate limiter with its default in-memory storage backend. That
+# backend has a real concurrency bug (a shared threading.Timer gets .start()
+# called on it twice -> "RuntimeError: threads can only be started once"),
+# which fires whenever a dashboard's charts all load in parallel - surfacing
+# to users as a random chart failing with a generic "DB engine Error" that
+# has nothing to do with the database. Rate limiting protects a public,
+# multi-tenant deployment; it serves no purpose for this single-user local
+# instance, so it's simplest to turn it off rather than add Redis just to
+# give the limiter a working storage backend.
+RATELIMIT_ENABLED = False

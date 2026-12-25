@@ -251,34 +251,38 @@ def main():
 
     charts = {}
 
-    # ---------- Overview: KPI trend cards ----------
-    def kpi_trend(slice_name, ds_id, granularity, col, agg, label, subheader, fmt="SMART_NUMBER"):
+    # ---------- Overview: KPI total cards ----------
+    # big_number_total aggregates the whole time_range into one value - unlike
+    # big_number (with time_grain_sqla set), which groups by day/week/etc and
+    # displays only the LAST bucket's value as the headline. That mismatch
+    # made "Total Trips - January 2024" silently show just Jan 31's count
+    # instead of the month's total, so these use big_number_total (no
+    # trend-line sparkline, but a correct number) instead.
+    def kpi_total(slice_name, ds_id, granularity, col, agg, label, subheader, fmt="SMART_NUMBER"):
         return get_or_create_chart(
-            slice_name, ds_id, "big_number",
+            slice_name, ds_id, "big_number_total",
             {
-                "datasource": f"{ds_id}__table", "viz_type": "big_number",
+                "datasource": f"{ds_id}__table", "viz_type": "big_number_total",
                 "metric": metric(col, agg, label),
-                "granularity_sqla": granularity, "time_grain_sqla": "P1D",
+                "granularity_sqla": granularity,
                 "time_range": JAN_2024, "adhoc_filters": [],
-                "show_trend_line": True, "start_y_axis_at_zero": False,
                 "subheader": subheader, "y_axis_format": fmt,
-                "header_font_size": 0.3, "subheader_font_size": 0.12,
-                "color_picker": {"r": 0, "g": 122, "b": 135, "a": 1},
+                "header_font_size": 0.4, "subheader_font_size": 0.15,
             },
             {
-                "metrics": [metric(col, agg, label)], "row_limit": 100,
+                "metrics": [metric(col, agg, label)], "row_limit": 1,
                 "time_range": JAN_2024, "granularity": granularity,
-                "is_timeseries": True, "extras": {"time_grain_sqla": "P1D"},
+                "is_timeseries": False,
             },
         )
 
-    charts["kpi_trips"] = kpi_trend(
+    charts["kpi_trips"] = kpi_total(
         "KPI - Total Taxi Trips", ds_daily, "pickup_date", "trip_count", "SUM", "Total Trips", "January 2024")
-    charts["kpi_revenue"] = kpi_trend(
+    charts["kpi_revenue"] = kpi_total(
         "KPI - Total Taxi Revenue", ds_daily, "pickup_date", "total_revenue", "SUM", "Total Revenue", "January 2024 (USD)", "$,.3s")
-    charts["kpi_311"] = kpi_trend(
+    charts["kpi_311"] = kpi_total(
         "KPI - Total 311 Requests", ds_311, "created_date_only", "request_count", "SUM", "Total Requests", "January 2024, all boroughs")
-    charts["kpi_resolution"] = kpi_trend(
+    charts["kpi_resolution"] = kpi_total(
         "KPI - Avg 311 Resolution Hours", ds_311, "created_date_only", "avg_resolution_hours", "AVG", "Avg Resolution (hrs)", "Across all complaint types")
 
     # ---------- Overview: trend charts ----------
